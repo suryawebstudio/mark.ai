@@ -72,10 +72,16 @@ android {
 
     buildTypes {
         release {
-            if (hasValidSigningProps) {
-                signingConfig = signingConfigs.getByName("release")
+            // Keep the APK installable in this repository even when no private
+            // production keystore is available. CI can replace this with the
+            // real release.properties-backed signing config when supplied.
+            signingConfig = if (hasValidSigningProps) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
             }
             isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",

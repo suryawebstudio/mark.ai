@@ -106,6 +106,9 @@ class JarvisAccessibilityService : AccessibilityService() {
     private var confirmationToken: String? = null
     private var confirmationFingerprint: String? = null
     private var confirmationCreatedAt = 0L
+    private val screenshotExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "MARK-Screenshot").apply { isDaemon = true }
+    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -120,6 +123,7 @@ class JarvisAccessibilityService : AccessibilityService() {
     override fun onInterrupt() = Unit
 
     override fun onDestroy() {
+        screenshotExecutor.shutdownNow()
         refs.clear()
         currentSnapshotId = null
         visualToken = null
@@ -527,14 +531,13 @@ class JarvisAccessibilityService : AccessibilityService() {
             return false to null
         }
 
-        val executor = Executors.newSingleThreadExecutor()
         val latch = CountDownLatch(1)
         var result: VisualCapture? = null
         var captureError: String? = null
         try {
             takeScreenshot(
                 Display.DEFAULT_DISPLAY,
-                executor,
+                screenshotExecutor,
                 object : TakeScreenshotCallback {
                     override fun onSuccess(screenshot: ScreenshotResult) {
                         try {
@@ -584,11 +587,9 @@ class JarvisAccessibilityService : AccessibilityService() {
                     }
                 }
             )
-            latch.await(3, TimeUnit.SECONDS)
+            latch.await(2, TimeUnit.SECONDS)
         } catch (_: Exception) {
             return false to null
-        } finally {
-            executor.shutdownNow()
         }
         if (captureError != null) {
             return false to null
