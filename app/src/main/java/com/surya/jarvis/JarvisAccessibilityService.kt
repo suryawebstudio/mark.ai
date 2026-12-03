@@ -146,6 +146,9 @@ class JarvisAccessibilityService : AccessibilityService() {
         val direction = rawDirection.trim().lowercase(Locale.ROOT)
 
         if (action.isBlank()) return false to "Specify a visible-screen action."
+        if (isProtectedCredentialAction(action, target, text)) {
+            return false to "MARK will not enter passwords, PINs, OTPs, or other security credentials."
+        }
         if (isSensitive(action, target, text) && !hasValidConfirmation(action, target, text, suppliedConfirmationToken)) {
             return false to "Confirmation is required for this exact action. Ask the user to confirm, then retry with the confirmation token."
         }
@@ -184,6 +187,9 @@ class JarvisAccessibilityService : AccessibilityService() {
             return false to "That ref is no longer visible. Call inspect_visible_screen again."
         }
         if (!node.isEnabled) return false to "The selected control is disabled."
+        if (action in setOf("type", "input", "write") && node.isPassword) {
+            return false to "MARK will not enter passwords, PINs, OTPs, or other security credentials."
+        }
 
         return when (action) {
             "tap", "click", "press" -> tapRef(node, entry.label)
@@ -739,7 +745,23 @@ class JarvisAccessibilityService : AccessibilityService() {
         val value = "$action $target $text".lowercase(Locale.ROOT)
         return listOf(
             "send", "submit", "purchase", "buy", "pay", "delete", "remove",
-            "call", "share", "post", "publish", "transfer", "confirm", "install"
+            "call", "share", "post", "publish", "transfer", "confirm", "install",
+            "uninstall", "reset", "format", "wipe", "block", "report", "grant"
+        ).any(value::contains)
+    }
+
+    /**
+     * Credentials are never entered by MARK, even after confirmation. This is
+     * deliberately stricter than the ordinary confirmation-token policy for
+     * consequential actions.
+     */
+    private fun isProtectedCredentialAction(action: String, target: String, text: String): Boolean {
+        if (action !in setOf("type", "input", "write")) return false
+        val value = "$target $text".lowercase(Locale.ROOT)
+        return listOf(
+            "password", "passcode", "pin", "otp", "one-time password",
+            "verification code", "security code", "captcha", "biometric",
+            "fingerprint", "face unlock"
         ).any(value::contains)
     }
 }
