@@ -3,6 +3,7 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.graphics.Bitmap
 import android.graphics.ImageFormat
 import android.hardware.camera2.CameraCaptureSession
@@ -402,6 +403,7 @@ class LiveVoiceManager(
     private fun phoneControlTools(): JSONArray {
         val functionDeclarations = JSONArray()
             .put(buildLaunchAppTool())
+            .put(buildOpenUriTool())
             .put(buildOpenSettingsTool())
             .put(buildSetFlashlightTool())
             .put(buildCaptureCameraImageTool())
@@ -444,6 +446,22 @@ class LiveVoiceManager(
                 put("required", JSONArray().put("app_name"))
             }
         )
+    }
+
+    private fun buildOpenUriTool(): JSONObject = JSONObject().apply {
+        put("name", "open_uri")
+        put(
+            "description",
+            "Open one user-requested external web link or Android Settings action. Only http/https links and android.settings actions are accepted. MARK never opens its own app, file/content URIs, intent: URIs, or arbitrary package components through this tool. Opening a link does not claim that the destination completed any later action."
+        )
+        put("parameters", JSONObject().apply {
+            put("type", "OBJECT")
+            put("properties", JSONObject().put(
+                "uri",
+                JSONObject().put("type", "STRING").put("description", "A complete https:// or http:// URL, or a supported android.settings.* action.")
+            ))
+            put("required", JSONArray().put("uri"))
+        })
     }
 
     private fun buildOpenSettingsTool(): JSONObject = JSONObject().apply {
@@ -526,7 +544,7 @@ class LiveVoiceManager(
         put("name", "control_visible_screen")
         put(
             "description",
-            "Perform one narrow action on the current visible screen: tap, long press, double tap, swipe, drag, pinch zoom, type into a visible text field, scroll, use Back, Home, or recent apps. Accessibility must be enabled by the user. For tap, long_press, double_tap, type, scroll, swipe, drag, pinch, use the exact snapshot_id and ref returned by the latest inspect_visible_screen; stale refs are rejected."
+            "Perform one narrow action on the current visible screen: element tap/type/scroll, coordinate tap/swipe/pinch/rotate/two-finger swipe, long press, or system key. Accessibility must be enabled. Element actions use the exact snapshot_id and ref returned by the latest inspect_visible_screen; coordinate touch also requires the latest snapshot_id and is edge-protected so it cannot start in Android's system gesture strips."
         )
         put(
             "parameters",
@@ -535,12 +553,20 @@ class LiveVoiceManager(
                 put(
                     "properties",
                     JSONObject()
-                        .put("action", JSONObject().put("type", "STRING").put("enum", JSONArray().put("tap").put("long_press").put("double_tap").put("type").put("scroll").put("swipe_left").put("swipe_right").put("swipe_up").put("swipe_down").put("drag").put("pinch_in").put("pinch_out").put("back").put("home").put("overview")))
+                        .put("action", JSONObject().put("type", "STRING").put("enum", JSONArray().put("tap").put("long_press").put("double_tap").put("type").put("scroll").put("swipe_left").put("swipe_right").put("swipe_up").put("swipe_down").put("drag").put("pinch_in").put("pinch_out").put("tap_at").put("long_press_at").put("swipe").put("pinch").put("rotate").put("two_finger_swipe").put("press_key").put("back").put("home").put("overview")))
                         .put("snapshot_id", JSONObject().put("type", "STRING").put("description", "The snapshot_id returned by the latest inspect_visible_screen. Required for tap, long_press, double_tap, type, scroll, swipe, drag, pinch."))
                         .put("ref", JSONObject().put("type", "STRING").put("description", "The exact ref returned by the latest inspect_visible_screen, such as @a1abc123:e1. Required for tap, long_press, double_tap, type, scroll, swipe, drag, pinch."))
                         .put("target", JSONObject().put("type", "STRING").put("description", "Optional human-readable label used for confirmation context; do not use it to guess a target."))
                         .put("text", JSONObject().put("type", "STRING").put("description", "Text to type when action is type. For drag, use as targetX. For swipe/drag/pinch, not used."))
-                        .put("direction", JSONObject().put("type", "STRING").put("description", "For scroll: up/down. For swipe: swipe_left/swipe_right/swipe_up/swipe_down. For drag: targetY."))
+                        .put("direction", JSONObject().put("type", "STRING").put("description", "For scroll: up/down/left/right. For swipe: swipe_left/swipe_right/swipe_up/swipe_down. For drag: targetY. For rotate: clockwise or counterclockwise."))
+                        .put("x", JSONObject().put("type", "INTEGER").put("description", "Coordinate X for tap_at, long_press_at, pinch, rotate, or the start of a two-finger swipe."))
+                        .put("y", JSONObject().put("type", "INTEGER").put("description", "Coordinate Y for tap_at, long_press_at, pinch, rotate, or the start of a two-finger swipe."))
+                        .put("x2", JSONObject().put("type", "INTEGER").put("description", "End X for swipe or two_finger_swipe."))
+                        .put("y2", JSONObject().put("type", "INTEGER").put("description", "End Y for swipe or two_finger_swipe."))
+                        .put("degrees", JSONObject().put("type", "INTEGER").put("description", "Rotation amount from 1 to 180 degrees."))
+                        .put("duration_ms", JSONObject().put("type", "INTEGER").put("description", "Gesture duration from 1 to 10000 milliseconds; default 300."))
+                        .put("spread_px", JSONObject().put("type", "INTEGER").put("description", "Optional rotation finger spread in pixels."))
+                        .put("zoom", JSONObject().put("type", "STRING").put("enum", JSONArray().put("in").put("out")).put("description", "Pinch direction: in makes things larger, out makes them smaller."))
                         .put("confirmed", JSONObject().put("type", "BOOLEAN").put("description", "Set true only after the user explicitly confirms a consequential action."))
                 )
                 put("required", JSONArray().put("action"))
@@ -772,7 +798,7 @@ class LiveVoiceManager(
     }
 
     private fun isTaskAction(name: String): Boolean =
-        name == "launch_app" || name == "open_settings_page" || name == "set_flashlight" || name == "capture_camera_image" || name == "control_visible_screen" || name == "visual_tap" ||
+        name == "launch_app" || name == "open_uri" || name == "open_settings_page" || name == "set_flashlight" || name == "capture_camera_image" || name == "control_visible_screen" || name == "visual_tap" ||
             name == "list_files" || name == "create_text_file" ||
             name == "edit_text_file" || name == "delete_file"
 
@@ -802,6 +828,7 @@ class LiveVoiceManager(
         return try {
             when (name) {
                 "launch_app" -> launchInstalledApp(args.optString("app_name"))
+                "open_uri" -> openExternalUri(args.optString("uri"))
                 "open_settings_page" -> openSettingsPage(args.optString("page"))
                 "set_flashlight" -> setFlashlight(args.optBoolean("enabled", false))
                 "capture_camera_image" -> captureCameraImage()
@@ -832,7 +859,15 @@ class LiveVoiceManager(
                     confirmed = args.optBoolean("confirmed", false),
                     visualCell = args.optString("visual_cell"),
                     visualToken = args.optString("visual_token"),
-                    confirmationToken = confirmationToken
+                    confirmationToken = confirmationToken,
+                    x = args.optInt("x", 0),
+                    y = args.optInt("y", 0),
+                    x2 = args.optInt("x2", 0),
+                    y2 = args.optInt("y2", 0),
+                    degrees = args.optInt("degrees", 0),
+                    durationMs = args.optLong("duration_ms", 300L),
+                    spreadPx = args.optInt("spread_px", 0),
+                    zoom = args.optString("zoom")
                 )
                 else -> false to "This phone action is not supported."
             }
@@ -933,6 +968,38 @@ class LiveVoiceManager(
         context.startActivity(launchIntent)
         status("OPENING ${match.loadLabel(packageManager).toString().uppercase(Locale.ROOT)}")
         return true to "Opened ${match.loadLabel(packageManager)}."
+    }
+
+    /** Open only an external web URL or an Android Settings action. */
+    private fun openExternalUri(rawUri: String): Pair<Boolean, String> {
+        val value = rawUri.trim()
+        if (value.isBlank()) return false to "Please specify a URL or Android Settings action."
+
+        val intent = if (value.matches(Regex("^android\\.settings\\.[A-Z_]+$"))) {
+            Intent(value)
+        } else {
+            val parsed = runCatching { Uri.parse(value) }.getOrNull()
+                ?: return false to "That link is not valid."
+            if (parsed.scheme?.lowercase(Locale.ROOT) !in setOf("http", "https")) {
+                return false to "Only http and https links, or android.settings actions, can be opened."
+            }
+            if (parsed.host.isNullOrBlank()) return false to "That web link has no host."
+            Intent(Intent.ACTION_VIEW, parsed)
+        }
+
+        if (intent.resolveActivity(context.packageManager) == null) {
+            return false to "No app on this phone can open that link or Settings action."
+        }
+        return try {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+            status("OPENING EXTERNAL LINK")
+            true to "Opened the requested external link or Settings action. Inspect the screen before doing anything else."
+        } catch (_: SecurityException) {
+            false to "Android blocked that external link or Settings action."
+        } catch (_: Exception) {
+            false to "The external link or Settings action could not be opened."
+        }
     }
 
     private fun openSettingsPage(page: String): Pair<Boolean, String> {

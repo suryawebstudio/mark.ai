@@ -8,6 +8,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
+import android.graphics.RectF
 import android.os.Build
 import android.os.Bundle
 import android.util.Base64
@@ -15,6 +16,7 @@ import android.view.Display
 import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import com.surya.jarvis.accessibility.ScreenGestureGuard
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -75,7 +77,15 @@ class JarvisAccessibilityService : AccessibilityService() {
             confirmed: Boolean,
             visualCell: String,
             visualToken: String,
-            confirmationToken: String = ""
+            confirmationToken: String = "",
+            x: Int = 0,
+            y: Int = 0,
+            x2: Int = 0,
+            y2: Int = 0,
+            degrees: Int = 0,
+            durationMs: Long = 300L,
+            spreadPx: Int = 0,
+            zoom: String = ""
         ): Pair<Boolean, String> = current?.performControl(
             snapshotId,
             ref,
@@ -86,7 +96,15 @@ class JarvisAccessibilityService : AccessibilityService() {
             confirmed,
             visualCell,
             visualToken,
-            confirmationToken
+            confirmationToken,
+            x,
+            y,
+            x2,
+            y2,
+            degrees,
+            durationMs,
+            spreadPx,
+            zoom
         ) ?: (false to "Accessibility control is not enabled. Enable MARK in Android Accessibility settings first.")
 
         private fun errorMessage(message: String): String =
@@ -106,6 +124,10 @@ class JarvisAccessibilityService : AccessibilityService() {
     private var confirmationToken: String? = null
     private var confirmationFingerprint: String? = null
     private var confirmationCreatedAt = 0L
+
+    private val coordinateActions = setOf(
+        "tap_at", "long_press_at", "swipe", "pinch", "rotate", "two_finger_swipe"
+    )
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -140,7 +162,15 @@ class JarvisAccessibilityService : AccessibilityService() {
         confirmed: Boolean,
         visualCell: String,
         suppliedVisualToken: String,
-        suppliedConfirmationToken: String
+        suppliedConfirmationToken: String,
+        x: Int,
+        y: Int,
+        x2: Int,
+        y2: Int,
+        degrees: Int,
+        durationMs: Long,
+        spreadPx: Int,
+        zoom: String
     ): Pair<Boolean, String> {
         val action = rawAction.trim().lowercase(Locale.ROOT)
         val direction = rawDirection.trim().lowercase(Locale.ROOT)
@@ -165,12 +195,28 @@ class JarvisAccessibilityService : AccessibilityService() {
             return performVisualTap(visualCell, suppliedVisualToken)
         }
 
+        if (action == "press_key" || action == "key") {
+            return when (target.lowercase(Locale.ROOT).ifBlank { direction }) {
+                "back" -> globalAction(GLOBAL_ACTION_BACK, "Went back.")
+                "home" -> globalAction(GLOBAL_ACTION_HOME, "Went to the Home screen.")
+                "recents", "recent_apps", "overview" -> globalAction(GLOBAL_ACTION_RECENTS, "Opened recent apps.")
+                "notifications" -> globalAction(GLOBAL_ACTION_NOTIFICATIONS, "Opened notifications.")
+                "quick_settings" -> globalAction(GLOBAL_ACTION_QUICK_SETTINGS, "Opened quick settings.")
+                else -> false to "Unsupported system key. Use back, home, recents, notifications, or quick_settings."
+            }
+        }
+
         val expectedSnapshot = currentSnapshotId
         if (expectedSnapshot.isNullOrBlank() || snapshotId.isBlank()) {
             return false to "No current screen snapshot. Call inspect_visible_screen before this action."
         }
         if (snapshotId != expectedSnapshot) {
             return false to "The screen changed and this snapshot is stale. Call inspect_visible_screen again and use a new ref."
+        }
+
+        if (action in coordinateActions) {
+            if (ref.isNotBlank()) return false to "Coordinate actions do not use an element ref."
+            return executeCoordinateAction(action, x, y, x2, y2, degrees, durationMs, spreadPx, zoom, direction)
         }
         if (ref.isBlank()) {
             return false to "A snapshot ref is required. Call inspect_visible_screen and use the exact ref for one visible element."
@@ -194,8 +240,116 @@ class JarvisAccessibilityService : AccessibilityService() {
             "drag" -> dragElement(node, text.toFloatOrNull() ?: 0f, direction.toFloatOrNull() ?: 0f, entry.label)
             "double_tap" -> doubleTapRef(node, entry.label)
             "pinch_in", "pinch_out" -> pinchZoom(node, action, entry.label)
-            else -> false to "Unsupported visible-screen action. Use tap, type, scroll, long_press, swipe, drag, double_tap, pinch, back, home, or overview."
+            else -> false to "Unsupported visible-screen action. Use element actions, coordinate touch, pinch, rotate, two_finger_swipe, press_key, back, home, or overview."
         }
+    }
+
+    private fun executeCoordinateAction(
+        action: String,
+        x: Int,
+        y: Int,
+        x2: Int,
+        y2: Int,
+        degrees: Int,
+        durationMs: Long,
+        spreadPx: Int,
+        zoom: String,
+        direction: String
+    ): Pair<Boolean, String> {
+        val edges = screenEdges()
+        return when (action) {
+            "tap_at" -> dispatchPointGesture(x, y, 80L, "Tapped coordinate ($x, $y).")
+            "long_press_at" -> dispatchLongPressGesture(x.toFloat(), y.toFloat(), "Long-pressed coordinate ($x, $y).")
+            "swipe" -> {
+                val stroke = ScreenGestureGuard.keepOff(ScreenGestureGuard.Stroke(x, y, x2, y2), edges)
+                dispatchSwipeGesture(stroke.x1.toFloat(), stroke.y1.toFloat(), stroke.x2.toFloat(), stroke.y2.toFloat(), "Swiped between coordinates.")
+            }
+            "pinch" -> {
+                if (zoom !in setOf("in", "out")) return false to "Pinch zoom must be 'in' or 'out'."
+                val strokes = ScreenGestureGuard.pinch(x, y, zoom == "in", edges)
+                dispatchTwoStrokeGesture(strokes.first, strokes.second, durationMs, "Pinched ${zoom} at ($x, $y).")
+            }
+            "rotate" -> {
+                val signedDegrees = when (direction) {
+                    "counterclockwise", "ccw", "left" -> -kotlin.math.abs(degrees)
+                    else -> kotlin.math.abs(degrees)
+                }
+                val rotation = edges.rotate(x, y, signedDegrees, spreadPx.takeIf { it > 0 })
+                    ?: return false to "Rotation does not fit safely on this screen."
+                dispatchRotation(rotation, durationMs)
+            }
+            "two_finger_swipe" -> {
+                val swipe = edges.twoFingerSwipe(x, y, x2, y2)
+                    ?: return false to "Two-finger swipe does not fit safely on this screen."
+                val first = ScreenGestureGuard.Stroke(
+                    swipe.x1 - swipe.spacing, swipe.y1, swipe.x2 - swipe.spacing, swipe.y2
+                )
+                val second = ScreenGestureGuard.Stroke(
+                    swipe.x1 + swipe.spacing, swipe.y1, swipe.x2 + swipe.spacing, swipe.y2
+                )
+                dispatchTwoStrokeGesture(first, second, durationMs, "Performed a two-finger swipe.")
+            }
+            else -> false to "Unsupported coordinate action."
+        }
+    }
+
+    private fun screenEdges(): ScreenGestureGuard.Edges {
+        val metrics = resources.displayMetrics
+        fun dp(value: Int) = (value * metrics.density).toInt()
+        return ScreenGestureGuard.Edges(
+            metrics.widthPixels,
+            metrics.heightPixels,
+            side = maxOf(dp(40), dp(24)),
+            top = dp(48),
+            bottom = dp(56)
+        )
+    }
+
+    private fun dispatchPointGesture(x: Int, y: Int, duration: Long, description: String): Pair<Boolean, String> {
+        val edges = screenEdges()
+        val safe = ScreenGestureGuard.keepOff(ScreenGestureGuard.Stroke(x, y, x, y), edges)
+        val path = Path().apply { moveTo(safe.x1.toFloat(), safe.y1.toFloat()) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, duration.coerceIn(1L, 10_000L)))
+            .build()
+        return if (dispatchGesture(gesture, null, null)) true to description
+        else false to "Android rejected the coordinate gesture."
+    }
+
+    private fun dispatchTwoStrokeGesture(
+        first: ScreenGestureGuard.Stroke,
+        second: ScreenGestureGuard.Stroke,
+        durationMs: Long,
+        description: String
+    ): Pair<Boolean, String> {
+        val duration = durationMs.coerceIn(1L, 10_000L)
+        fun path(stroke: ScreenGestureGuard.Stroke) = Path().apply {
+            moveTo(stroke.x1.toFloat(), stroke.y1.toFloat())
+            lineTo(stroke.x2.toFloat(), stroke.y2.toFloat())
+        }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path(first), 0L, duration))
+            .addStroke(GestureDescription.StrokeDescription(path(second), 0L, duration))
+            .build()
+        return if (dispatchGesture(gesture, null, null)) true to description
+        else false to "Android rejected the multi-touch gesture."
+    }
+
+    private fun dispatchRotation(rotation: ScreenGestureGuard.Rotation, durationMs: Long): Pair<Boolean, String> {
+        val oval = RectF(
+            (rotation.cx - rotation.radius).toFloat(),
+            (rotation.cy - rotation.radius).toFloat(),
+            (rotation.cx + rotation.radius).toFloat(),
+            (rotation.cy + rotation.radius).toFloat()
+        )
+        fun arc(start: Float) = Path().apply { addArc(oval, start, rotation.degrees.toFloat()) }
+        val duration = durationMs.coerceIn(1L, 10_000L)
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(arc(180f), 0L, duration))
+            .addStroke(GestureDescription.StrokeDescription(arc(0f), 0L, duration))
+            .build()
+        return if (dispatchGesture(gesture, null, null)) true to "Rotated the visible surface by ${kotlin.math.abs(rotation.degrees)} degrees."
+        else false to "Android rejected the rotation gesture."
     }
 
     private fun issueConfirmation(action: String, target: String, text: String): String {
@@ -290,14 +444,23 @@ class JarvisAccessibilityService : AccessibilityService() {
 
     private fun scrollRef(node: AccessibilityNodeInfo, direction: String): Pair<Boolean, String> {
         if (!node.isScrollable) return false to "The selected element is not scrollable. Inspect the screen and choose a scrollable area."
-        val action = when (direction) {
-            "up", "backward", "previous" -> AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
-            "down", "forward", "next", "" -> AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
-            else -> return false to "Use scroll direction up or down."
+        val directional = when (direction) {
+            "left" -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_LEFT
+            "right" -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT
+            else -> null
         }
-        return if (node.performAction(action)) {
-            true to "Scrolled ${if (action == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) "down" else "up"}."
-        } else false to "The visible area could not be scrolled."
+        val moved = if (directional != null && node.actionList.contains(directional)) {
+            node.performAction(directional.id)
+        } else {
+            val action = when (direction) {
+                "up", "backward", "previous" -> AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+                "down", "forward", "next", "" -> AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+                else -> return false to "Use scroll direction up, down, left, or right."
+            }
+            node.performAction(action)
+        }
+        return if (moved) true to "Scrolled ${direction.ifBlank { "down" }}."
+        else false to "The visible area could not be scrolled."
     }
 
     private fun longPressRef(node: AccessibilityNodeInfo, label: String): Pair<Boolean, String> {
