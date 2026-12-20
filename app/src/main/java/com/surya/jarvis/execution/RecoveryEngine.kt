@@ -196,6 +196,12 @@ enum class ErrorType {
     UNKNOWN;
 
     fun isRetryable(): Boolean = this in setOf(
-        TIMEOUT, LOADING_SCREEN, STALE_REF, DISABLED_TARGET
+        TIMEOUT,
+        LOADING_SCREEN,
+        STALE_REF,
+        DISABLED_TARGET,
+        GESTURE_REJECTED,
+        SCROLL_FAILED,
+        VERIFICATION_FAILED
     )
 }

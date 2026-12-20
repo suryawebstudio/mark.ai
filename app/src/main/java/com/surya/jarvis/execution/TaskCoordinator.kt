@@ -33,6 +33,7 @@ class TaskCoordinator(
         // Initial observation
         var screen = screenObserver.inspectSemantic()
             ?: return TaskResult.failed("Cannot inspect screen")
+        var recoveryFailures = 0
 
         while (currentTask != null && currentTask!!.stepCount < maxSteps) {
             val task = currentTask!!
@@ -77,6 +78,7 @@ class TaskCoordinator(
             // Execute with retries
             var attempt = 0
             var lastResult: ExecutionResult? = null
+            var replanRequested = false
             val confirmationToken = if (task.confirmationGranted && safetyGates.requiresConfirmation(step)) {
                 JarvisAccessibilityService.authorizeConfirmation(
                     actionFor(step), targetFor(step), textFor(step)
@@ -91,6 +93,7 @@ class TaskCoordinator(
                     val verification = verifier.verify(step, screen, appKnowledge)
                     if (verification.passed) {
                         task.stepCount++
+                        recoveryFailures = 0
                         task.confirmationGranted = false
                         task.executedSteps.add(ExecutedStep(step, lastResult!!, verification))
                         task.awaitingConfirmation = false
@@ -113,8 +116,22 @@ class TaskCoordinator(
                     // Execution failed
                 }
 
-                // Recovery
-                val recoveryAction = recovery.classifyAndRecover(task, step, lastResult!!)
+                val failedResult = lastResult!!
+                if (!retryPolicy.shouldRetry(
+                        failedResult.errorType ?: ErrorType.UNKNOWN,
+                        attempt,
+                        consequential = safetyGates.requiresConfirmation(step)
+                    )
+                ) {
+                    return TaskResult.failed(failedResult.message)
+                }
+                recoveryFailures++
+                if (recoveryFailures > retryPolicy.maxRetries) {
+                    return TaskResult.failed("Retry limit exceeded for step: ${step.javaClass.simpleName}")
+                }
+
+                // Recovery is only reached for bounded, transient failures.
+                val recoveryAction = recovery.classifyAndRecover(task, step, failedResult)
                 val recoveryResult = recovery.executeRecovery(recoveryAction, task, screen)
 
                 when (recoveryResult) {
@@ -128,6 +145,10 @@ class TaskCoordinator(
                     is RecoveryResult.Success -> {
                         task.currentPlan = recoveryResult.newPlan
                         screen = screenObserver.inspectSemantic() ?: screen
+                        if (recoveryAction is RecoveryAction.ReinspectAndReplan) {
+                            replanRequested = true
+                            break
+                        }
                     }
                     is RecoveryResult.RetryWithAdjustment -> {
                         // Continue retry loop
@@ -137,8 +158,14 @@ class TaskCoordinator(
                 attempt++
                 if (attempt <= retryPolicy.maxRetries) {
                     delay(retryPolicy.getDelay(attempt))
+                    // Always inspect immediately before an automatic retry so
+                    // the action cannot be replayed against the previous tree.
                     screen = screenObserver.inspectSemantic() ?: screen
                 }
+            }
+
+            if (replanRequested) {
+                continue
             }
 
             if (attempt > retryPolicy.maxRetries) {
@@ -229,12 +256,12 @@ class TaskCoordinator(
 }
 
 class RetryPolicy {
-    val maxRetries = 3
+    val maxRetries = 2
     val baseDelayMs = 500L
     val maxDelayMs = 5000L
 
-    fun shouldRetry(errorType: ErrorType, attempt: Int): Boolean {
-        return attempt < maxRetries && errorType.isRetryable()
+    fun shouldRetry(errorType: ErrorType, attempt: Int, consequential: Boolean = false): Boolean {
+        return !consequential && attempt < maxRetries && errorType.isRetryable()
     }
 
     fun getDelay(attempt: Int): Long {
