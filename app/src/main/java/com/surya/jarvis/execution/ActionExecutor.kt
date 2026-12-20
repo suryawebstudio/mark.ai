@@ -9,6 +9,7 @@ import android.graphics.Path
 import android.graphics.Rect
 import com.surya.jarvis.accessibility.UnifiedScreen
 import com.surya.jarvis.accessibility.SemanticElement
+import com.surya.jarvis.accessibility.GestureDispatcher
 import com.surya.jarvis.JarvisAccessibilityService
 import kotlin.math.sqrt
 import kotlin.math.min
@@ -19,6 +20,11 @@ class ActionExecutor(
     private val accessibilityService: AccessibilityService
 ) {
     private var currentConfirmationToken: String = ""
+    private val gestureDispatcher by lazy { GestureDispatcher(accessibilityService) }
+
+    fun shutdown() {
+        if (gestureDispatcher.isInitialized()) gestureDispatcher.value.shutdown()
+    }
 
     fun execute(step: ActionStep, screen: UnifiedScreen, confirmationToken: String = ""): ExecutionResult {
         currentConfirmationToken = confirmationToken
@@ -324,7 +330,7 @@ class ActionExecutor(
         val path = Path().apply { moveTo(x, y) }
         val stroke = GestureDescription.StrokeDescription(path, 0L, 80L)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
-        return accessibilityService.dispatchGesture(gesture, null, null)
+        return gestureDispatcher.value.dispatchBlocking(gesture, 2_000L).status == GestureDispatcher.Status.COMPLETED
     }
 
     private fun dispatchSwipeGesture(startX: Float, startY: Float, endX: Float, endY: Float, description: String): ExecutionResult {
@@ -335,9 +341,7 @@ class ActionExecutor(
         val duration = calculateSwipeDuration(startX, startY, endX, endY)
         val stroke = GestureDescription.StrokeDescription(path, 0L, duration)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
-        val accepted = accessibilityService.dispatchGesture(gesture, null, null)
-        return if (accepted) ExecutionResult.success(description)
-        else ExecutionResult.failed(ErrorType.GESTURE_REJECTED, "Swipe gesture rejected")
+        return dispatchCompletedGesture(gesture, duration, description, "Swipe gesture did not complete")
     }
 
     private fun dispatchDragGesture(startX: Float, startY: Float, endX: Float, endY: Float, description: String): ExecutionResult {
@@ -349,9 +353,7 @@ class ActionExecutor(
         val duration = calculateDragDuration(startX, startY, endX, endY)
         val stroke = GestureDescription.StrokeDescription(path, 0L, duration)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
-        val accepted = accessibilityService.dispatchGesture(gesture, null, null)
-        return if (accepted) ExecutionResult.success(description)
-        else ExecutionResult.failed(ErrorType.GESTURE_REJECTED, "Drag gesture rejected")
+        return dispatchCompletedGesture(gesture, duration, description, "Drag gesture did not complete")
     }
 
     private fun dispatchLongPressGesture(x: Float, y: Float, description: String): ExecutionResult {
@@ -359,9 +361,7 @@ class ActionExecutor(
         val duration = ViewConfiguration.getLongPressTimeout().toLong()
         val stroke = GestureDescription.StrokeDescription(path, 0L, duration)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
-        val accepted = accessibilityService.dispatchGesture(gesture, null, null)
-        return if (accepted) ExecutionResult.success(description)
-        else ExecutionResult.failed(ErrorType.GESTURE_REJECTED, "Long press gesture rejected")
+        return dispatchCompletedGesture(gesture, duration, description, "Long press gesture did not complete")
     }
 
     private fun dispatchDoubleTapGesture(x: Float, y: Float, description: String): ExecutionResult {
@@ -371,9 +371,7 @@ class ActionExecutor(
         val stroke1 = GestureDescription.StrokeDescription(path, 0L, tapDuration)
         val stroke2 = GestureDescription.StrokeDescription(path, doubleTapInterval, tapDuration)
         val gesture = GestureDescription.Builder().addStroke(stroke1).addStroke(stroke2).build()
-        val accepted = accessibilityService.dispatchGesture(gesture, null, null)
-        return if (accepted) ExecutionResult.success(description)
-        else ExecutionResult.failed(ErrorType.GESTURE_REJECTED, "Double tap gesture rejected")
+        return dispatchCompletedGesture(gesture, doubleTapInterval + tapDuration, description, "Double tap gesture did not complete")
     }
 
     private fun dispatchPinchGesture(centerX: Float, centerY: Float, radius: Float, pinchIn: Boolean, description: String): ExecutionResult {
@@ -408,12 +406,31 @@ class ActionExecutor(
 
         val path1 = Path().apply { moveTo(start1X, start1Y); lineTo(end1X, end1Y) }
         val path2 = Path().apply { moveTo(start2X, start2Y); lineTo(end2X, end2Y) }
-        val stroke1 = GestureDescription.StrokeDescription(path1, 0L, 500L, true)
-        val stroke2 = stroke1.continueStroke(path2, 0L, 500L, false)
+        // Each finger is an independent stroke starting at the same time.
+        // continueStroke() would continue the first pointer rather than create
+        // a second simultaneous touch point.
+        val stroke1 = GestureDescription.StrokeDescription(path1, 0L, 500L)
+        val stroke2 = GestureDescription.StrokeDescription(path2, 0L, 500L)
         val gesture = GestureDescription.Builder().addStroke(stroke1).addStroke(stroke2).build()
-        val accepted = accessibilityService.dispatchGesture(gesture, null, null)
-        return if (accepted) ExecutionResult.success(description)
-        else ExecutionResult.failed(ErrorType.GESTURE_REJECTED, "Pinch gesture rejected")
+        return dispatchCompletedGesture(gesture, 500L, description, "Pinch gesture did not complete")
+    }
+
+    private fun dispatchCompletedGesture(
+        gesture: GestureDescription,
+        durationMs: Long,
+        successMessage: String,
+        failureMessage: String
+    ): ExecutionResult {
+        val timeout = (durationMs + 2_000L).coerceIn(1L, 15_000L)
+        val result = gestureDispatcher.value.dispatchBlocking(gesture, timeout)
+        return if (result.status == GestureDispatcher.Status.COMPLETED) {
+            ExecutionResult.success(successMessage)
+        } else {
+            ExecutionResult.failed(
+                ErrorType.GESTURE_REJECTED,
+                "$failureMessage (${result.status.name.lowercase()}). ${result.message}"
+            )
+        }
     }
 
     private fun calculateSwipeDuration(x1: Float, y1: Float, x2: Float, y2: Float): Long {

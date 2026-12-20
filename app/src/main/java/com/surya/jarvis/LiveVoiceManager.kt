@@ -774,7 +774,7 @@ class LiveVoiceManager(
             taskState = TaskState.FAILED
             status("TASK STEP FAILED")
         }
-        return resultFromPair(outcome, taskState, verified = outcome.first && name != "control_visible_screen")
+        return resultFromPair(outcome, taskState, verified = outcome.first)
     }
 
     private fun resultFromPair(

@@ -11,11 +11,13 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Base64
 import android.view.Display
 import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import com.surya.jarvis.accessibility.GestureDispatcher
 import com.surya.jarvis.accessibility.ScreenGestureGuard
 import org.json.JSONArray
 import org.json.JSONObject
@@ -55,6 +57,7 @@ class JarvisAccessibilityService : AccessibilityService() {
     companion object {
         @Volatile
         private var current: JarvisAccessibilityService? = null
+        private const val POST_ACTION_SETTLE_MS = 150L
 
         fun isEnabled(): Boolean = current != null
 
@@ -128,6 +131,7 @@ class JarvisAccessibilityService : AccessibilityService() {
     private val coordinateActions = setOf(
         "tap_at", "long_press_at", "swipe", "pinch", "rotate", "two_finger_swipe"
     )
+    private val gestureDispatcher = GestureDispatcher(this)
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -142,6 +146,7 @@ class JarvisAccessibilityService : AccessibilityService() {
     override fun onInterrupt() = Unit
 
     override fun onDestroy() {
+        gestureDispatcher.shutdown()
         refs.clear()
         currentSnapshotId = null
         visualToken = null
@@ -153,6 +158,56 @@ class JarvisAccessibilityService : AccessibilityService() {
     }
 
     private fun performControl(
+        snapshotId: String,
+        ref: String,
+        rawAction: String,
+        target: String,
+        text: String,
+        rawDirection: String,
+        confirmed: Boolean,
+        visualCell: String,
+        suppliedVisualToken: String,
+        suppliedConfirmationToken: String,
+        x: Int,
+        y: Int,
+        x2: Int,
+        y2: Int,
+        degrees: Int,
+        durationMs: Long,
+        spreadPx: Int,
+        zoom: String
+    ): Pair<Boolean, String> {
+        val outcome = performControlInternal(
+            snapshotId, ref, rawAction, target, text, rawDirection, confirmed,
+            visualCell, suppliedVisualToken, suppliedConfirmationToken,
+            x, y, x2, y2, degrees, durationMs, spreadPx, zoom
+        )
+        if (!outcome.first) return outcome
+
+        SystemClock.sleep(POST_ACTION_SETTLE_MS)
+        val snapshot = runCatching { JSONObject(describeVisibleScreen()) }.getOrNull()
+        if (snapshot == null || !snapshot.optBoolean("success", false)) {
+            return false to JSONObject()
+                .put("success", false)
+                .put("status", "verification_failed")
+                .put("retryable", true)
+                .put("requires_new_snapshot", true)
+                .put("action", rawAction.trim().lowercase(Locale.ROOT))
+                .put("message", "Action completed, but MARK could not capture a fresh post-action screen snapshot.")
+                .toString()
+        }
+
+        return true to JSONObject()
+            .put("success", true)
+            .put("status", "verified")
+            .put("verified", true)
+            .put("action", rawAction.trim().lowercase(Locale.ROOT))
+            .put("message", outcome.second)
+            .put("post_action_snapshot", snapshot)
+            .toString()
+    }
+
+    private fun performControlInternal(
         snapshotId: String,
         ref: String,
         rawAction: String,
@@ -230,6 +285,11 @@ class JarvisAccessibilityService : AccessibilityService() {
             return false to "That ref is no longer visible. Call inspect_visible_screen again."
         }
         if (!node.isEnabled) return false to "The selected control is disabled."
+        if (action in setOf("tap", "click", "press", "long_press", "swipe_left", "swipe_right", "swipe_up", "swipe_down", "drag", "double_tap", "pinch_in", "pinch_out")) {
+            if (validatedGestureBounds(node) == null) {
+                return false to "The selected element has empty, tiny, or off-screen bounds. Inspect the screen again and choose a visible target."
+            }
+        }
 
         return when (action) {
             "tap", "click", "press" -> tapRef(node, entry.label)
@@ -305,6 +365,12 @@ class JarvisAccessibilityService : AccessibilityService() {
         )
     }
 
+    private fun validatedGestureBounds(node: AccessibilityNodeInfo): ScreenGestureGuard.SafeBounds? {
+        val bounds = Rect()
+        node.getBoundsInScreen(bounds)
+        return screenEdges().validateBounds(bounds.left, bounds.top, bounds.right, bounds.bottom)
+    }
+
     private fun dispatchPointGesture(x: Int, y: Int, duration: Long, description: String): Pair<Boolean, String> {
         val edges = screenEdges()
         val safe = ScreenGestureGuard.keepOff(ScreenGestureGuard.Stroke(x, y, x, y), edges)
@@ -312,8 +378,7 @@ class JarvisAccessibilityService : AccessibilityService() {
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0L, duration.coerceIn(1L, 10_000L)))
             .build()
-        return if (dispatchGesture(gesture, null, null)) true to description
-        else false to "Android rejected the coordinate gesture."
+        return dispatchCompletedGesture(gesture, duration, description, "The coordinate gesture did not complete")
     }
 
     private fun dispatchTwoStrokeGesture(
@@ -331,8 +396,7 @@ class JarvisAccessibilityService : AccessibilityService() {
             .addStroke(GestureDescription.StrokeDescription(path(first), 0L, duration))
             .addStroke(GestureDescription.StrokeDescription(path(second), 0L, duration))
             .build()
-        return if (dispatchGesture(gesture, null, null)) true to description
-        else false to "Android rejected the multi-touch gesture."
+        return dispatchCompletedGesture(gesture, duration, description, "The multi-touch gesture did not complete")
     }
 
     private fun dispatchRotation(rotation: ScreenGestureGuard.Rotation, durationMs: Long): Pair<Boolean, String> {
@@ -348,8 +412,12 @@ class JarvisAccessibilityService : AccessibilityService() {
             .addStroke(GestureDescription.StrokeDescription(arc(180f), 0L, duration))
             .addStroke(GestureDescription.StrokeDescription(arc(0f), 0L, duration))
             .build()
-        return if (dispatchGesture(gesture, null, null)) true to "Rotated the visible surface by ${kotlin.math.abs(rotation.degrees)} degrees."
-        else false to "Android rejected the rotation gesture."
+        return dispatchCompletedGesture(
+            gesture,
+            duration,
+            "Rotated the visible surface by ${kotlin.math.abs(rotation.degrees)} degrees.",
+            "The rotation gesture did not complete"
+        )
     }
 
     private fun issueConfirmation(action: String, target: String, text: String): String {
@@ -413,12 +481,12 @@ class JarvisAccessibilityService : AccessibilityService() {
         val gesture = android.accessibilityservice.GestureDescription.Builder()
             .addStroke(android.accessibilityservice.GestureDescription.StrokeDescription(path, 0L, 80L))
             .build()
-        val accepted = dispatchGesture(gesture, null, null)
-        return if (accepted) {
+        val result = gestureDispatcher.dispatchBlocking(gesture, 2_000L)
+        return if (result.status == GestureDispatcher.Status.COMPLETED) {
             visualGestureConsumed = true
             true to "Requested one visual tap at grid cell $normalized. Inspect the screen again to verify the result."
         } else {
-            false to "Android rejected the visual gesture. Inspect the screen again before retrying."
+            false to "The visual tap did not complete (${result.status.name.lowercase(Locale.ROOT)}). ${result.message}"
         }
     }
 
@@ -466,70 +534,83 @@ class JarvisAccessibilityService : AccessibilityService() {
     private fun longPressRef(node: AccessibilityNodeInfo, label: String): Pair<Boolean, String> {
         val target = if (node.isLongClickable) node else longClickableAncestor(node)
             ?: return false to "Element does not support long press."
-        val bounds = Rect()
-        target.getBoundsInScreen(bounds)
-        return dispatchLongPressGesture(bounds.centerX().toFloat(), bounds.centerY().toFloat(), "Long-pressed '$label'.")
+        val bounds = validatedGestureBounds(target)
+            ?: return false to "The long-press target has invalid screen bounds. Inspect the screen again."
+        val point = screenEdges().safePoint(bounds.centerX, bounds.centerY)
+            ?: return false to "The long-press target is inside a protected system edge."
+        return dispatchLongPressGesture(point.first.toFloat(), point.second.toFloat(), "Long-pressed '$label'.")
     }
 
     private fun swipeElement(node: AccessibilityNodeInfo, direction: String, label: String): Pair<Boolean, String> {
-        val bounds = Rect()
-        node.getBoundsInScreen(bounds)
+        val bounds = validatedGestureBounds(node)
+            ?: return false to "The swipe target has invalid screen bounds. Inspect the screen again."
         val startX: Float
         val startY: Float
         val endX: Float
         val endY: Float
         when (direction) {
             "swipe_left" -> {
-                startX = bounds.right.toFloat()
-                startY = bounds.centerY().toFloat()
+                startX = (bounds.right - 1).toFloat()
+                startY = bounds.centerY.toFloat()
                 endX = bounds.left.toFloat()
-                endY = bounds.centerY().toFloat()
+                endY = bounds.centerY.toFloat()
             }
             "swipe_right" -> {
                 startX = bounds.left.toFloat()
-                startY = bounds.centerY().toFloat()
-                endX = bounds.right.toFloat()
-                endY = bounds.centerY().toFloat()
+                startY = bounds.centerY.toFloat()
+                endX = (bounds.right - 1).toFloat()
+                endY = bounds.centerY.toFloat()
             }
             "swipe_up" -> {
-                startX = bounds.centerX().toFloat()
-                startY = bounds.bottom.toFloat()
-                endX = bounds.centerX().toFloat()
+                startX = bounds.centerX.toFloat()
+                startY = (bounds.bottom - 1).toFloat()
+                endX = bounds.centerX.toFloat()
                 endY = bounds.top.toFloat()
             }
             "swipe_down" -> {
-                startX = bounds.centerX().toFloat()
+                startX = bounds.centerX.toFloat()
                 startY = bounds.top.toFloat()
-                endX = bounds.centerX().toFloat()
-                endY = bounds.bottom.toFloat()
+                endX = bounds.centerX.toFloat()
+                endY = (bounds.bottom - 1).toFloat()
             }
             else -> return false to "Invalid swipe direction"
         }
-        return dispatchSwipeGesture(startX, startY, endX, endY, "Swiped $direction on '$label'.")
+        val safe = screenEdges().let {
+            ScreenGestureGuard.keepOff(ScreenGestureGuard.Stroke(startX.toInt(), startY.toInt(), endX.toInt(), endY.toInt()), it)
+        }
+        return dispatchSwipeGesture(safe.x1.toFloat(), safe.y1.toFloat(), safe.x2.toFloat(), safe.y2.toFloat(), "Swiped $direction on '$label'.")
     }
 
     private fun dragElement(node: AccessibilityNodeInfo, targetX: Float, targetY: Float, label: String): Pair<Boolean, String> {
-        val bounds = Rect()
-        node.getBoundsInScreen(bounds)
-        val startX = bounds.centerX().toFloat()
-        val startY = bounds.centerY().toFloat()
-        return dispatchDragGesture(startX, startY, targetX, targetY, "Dragged '$label'.")
+        val bounds = validatedGestureBounds(node)
+            ?: return false to "The drag target has invalid screen bounds. Inspect the screen again."
+        val point = screenEdges().safePoint(bounds.centerX, bounds.centerY)
+            ?: return false to "The drag target is inside a protected system edge."
+        val safe = ScreenGestureGuard.keepOff(
+            ScreenGestureGuard.Stroke(point.first, point.second, targetX.toInt(), targetY.toInt()),
+            screenEdges()
+        )
+        return dispatchDragGesture(safe.x1.toFloat(), safe.y1.toFloat(), safe.x2.toFloat(), safe.y2.toFloat(), "Dragged '$label'.")
     }
 
     private fun doubleTapRef(node: AccessibilityNodeInfo, label: String): Pair<Boolean, String> {
         val clickable = if (node.isClickable) node else clickableAncestor(node)
             ?: return false to "Element not clickable for double tap."
-        val bounds = Rect()
-        clickable.getBoundsInScreen(bounds)
-        return dispatchDoubleTapGesture(bounds.centerX().toFloat(), bounds.centerY().toFloat(), "Double-tapped '$label'.")
+        val bounds = validatedGestureBounds(clickable)
+            ?: return false to "The double-tap target has invalid screen bounds. Inspect the screen again."
+        val point = screenEdges().safePoint(bounds.centerX, bounds.centerY)
+            ?: return false to "The double-tap target is inside a protected system edge."
+        return dispatchDoubleTapGesture(point.first.toFloat(), point.second.toFloat(), "Double-tapped '$label'.")
     }
 
     private fun pinchZoom(node: AccessibilityNodeInfo, action: String, label: String): Pair<Boolean, String> {
-        val bounds = Rect()
-        node.getBoundsInScreen(bounds)
-        val centerX = bounds.centerX().toFloat()
-        val centerY = bounds.centerY().toFloat()
-        val radius = min(bounds.width(), bounds.height()) / 4f
+        val bounds = validatedGestureBounds(node)
+            ?: return false to "The pinch target has invalid screen bounds. Inspect the screen again."
+        val point = screenEdges().safePoint(bounds.centerX, bounds.centerY)
+            ?: return false to "The pinch target is inside a protected system edge."
+        val centerX = point.first.toFloat()
+        val centerY = point.second.toFloat()
+        val radius = min(bounds.width, bounds.height) / 4f
         return if (action == "pinch_in") {
             dispatchPinchGesture(centerX, centerY, radius, true, "Pinched in on '$label'.")
         } else {
@@ -545,8 +626,7 @@ class JarvisAccessibilityService : AccessibilityService() {
         val duration = calculateSwipeDuration(startX, startY, endX, endY)
         val stroke = GestureDescription.StrokeDescription(path, 0, duration)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
-        val accepted = dispatchGesture(gesture, null, null)
-        return if (accepted) true to description else false to "Swipe gesture rejected."
+        return dispatchCompletedGesture(gesture, duration, description, "The swipe gesture did not complete")
     }
 
     private fun dispatchDragGesture(startX: Float, startY: Float, endX: Float, endY: Float, description: String): Pair<Boolean, String> {
@@ -558,8 +638,7 @@ class JarvisAccessibilityService : AccessibilityService() {
         val duration = calculateDragDuration(startX, startY, endX, endY)
         val stroke = GestureDescription.StrokeDescription(path, 0, duration)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
-        val accepted = dispatchGesture(gesture, null, null)
-        return if (accepted) true to description else false to "Drag gesture rejected."
+        return dispatchCompletedGesture(gesture, duration, description, "The drag gesture did not complete")
     }
 
     private fun dispatchLongPressGesture(x: Float, y: Float, description: String): Pair<Boolean, String> {
@@ -567,8 +646,7 @@ class JarvisAccessibilityService : AccessibilityService() {
         val duration = ViewConfiguration.getLongPressTimeout().toLong()
         val stroke = GestureDescription.StrokeDescription(path, 0, duration)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
-        val accepted = dispatchGesture(gesture, null, null)
-        return if (accepted) true to description else false to "Long press gesture rejected."
+        return dispatchCompletedGesture(gesture, duration, description, "The long-press gesture did not complete")
     }
 
     private fun dispatchDoubleTapGesture(x: Float, y: Float, description: String): Pair<Boolean, String> {
@@ -578,8 +656,7 @@ class JarvisAccessibilityService : AccessibilityService() {
         val stroke1 = GestureDescription.StrokeDescription(path, 0, tapDuration)
         val stroke2 = GestureDescription.StrokeDescription(path, doubleTapInterval, tapDuration)
         val gesture = GestureDescription.Builder().addStroke(stroke1).addStroke(stroke2).build()
-        val accepted = dispatchGesture(gesture, null, null)
-        return if (accepted) true to description else false to "Double tap gesture rejected."
+        return dispatchCompletedGesture(gesture, doubleTapInterval + tapDuration, description, "The double-tap gesture did not complete")
     }
 
     private fun dispatchPinchGesture(centerX: Float, centerY: Float, radius: Float, pinchIn: Boolean, description: String): Pair<Boolean, String> {
@@ -613,13 +690,39 @@ class JarvisAccessibilityService : AccessibilityService() {
             end2X = centerX + radius
             end2Y = centerY
         }
-        val path1 = Path().apply { moveTo(start1X, start1Y); lineTo(end1X, end1Y) }
-        val path2 = Path().apply { moveTo(start2X, start2Y); lineTo(end2X, end2Y) }
-        val stroke1 = GestureDescription.StrokeDescription(path1, 0, 500, true)
-        val stroke2 = stroke1.continueStroke(path2, 0, 500, false)
+        val edges = screenEdges()
+        val first = ScreenGestureGuard.keepOff(
+            ScreenGestureGuard.Stroke(start1X.toInt(), start1Y.toInt(), end1X.toInt(), end1Y.toInt()),
+            edges
+        )
+        val second = ScreenGestureGuard.keepOff(
+            ScreenGestureGuard.Stroke(start2X.toInt(), start2Y.toInt(), end2X.toInt(), end2Y.toInt()),
+            edges
+        )
+        val path1 = Path().apply { moveTo(first.x1.toFloat(), first.y1.toFloat()); lineTo(first.x2.toFloat(), first.y2.toFloat()) }
+        val path2 = Path().apply { moveTo(second.x1.toFloat(), second.y1.toFloat()); lineTo(second.x2.toFloat(), second.y2.toFloat()) }
+        // Each finger is an independent stroke starting at the same time.
+        // continueStroke() would continue the first pointer rather than create
+        // a second simultaneous touch point.
+        val stroke1 = GestureDescription.StrokeDescription(path1, 0, 500)
+        val stroke2 = GestureDescription.StrokeDescription(path2, 0, 500)
         val gesture = GestureDescription.Builder().addStroke(stroke1).addStroke(stroke2).build()
-        val accepted = dispatchGesture(gesture, null, null)
-        return if (accepted) true to description else false to "Pinch gesture rejected."
+        return dispatchCompletedGesture(gesture, 500L, description, "The pinch gesture did not complete")
+    }
+
+    private fun dispatchCompletedGesture(
+        gesture: GestureDescription,
+        durationMs: Long,
+        successMessage: String,
+        failureMessage: String
+    ): Pair<Boolean, String> {
+        val timeout = (durationMs + 2_000L).coerceIn(1L, 15_000L)
+        val result = gestureDispatcher.dispatchBlocking(gesture, timeout)
+        return if (result.status == GestureDispatcher.Status.COMPLETED) {
+            true to successMessage
+        } else {
+            false to "$failureMessage (${result.status.name.lowercase(Locale.ROOT)}). ${result.message}"
+        }
     }
 
     private fun calculateSwipeDuration(x1: Float, y1: Float, x2: Float, y2: Float): Long {
