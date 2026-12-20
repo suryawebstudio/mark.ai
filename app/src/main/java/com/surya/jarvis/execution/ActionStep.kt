@@ -63,6 +63,71 @@ sealed class ActionStep {
         override val verification: VerificationConfig = VerificationConfig(VerificationType.SCREEN_CHANGE)
     ) : ActionStep()
 
+    data class TapAt(
+        val x: Int,
+        val y: Int,
+        override val target: String = "coordinate ($x, $y)",
+        override val verification: VerificationConfig = VerificationConfig(VerificationType.SCREEN_CHANGE)
+    ) : ActionStep() {
+        override val ref: String? get() = null
+    }
+
+    data class LongPressAt(
+        val x: Int,
+        val y: Int,
+        override val target: String = "coordinate ($x, $y)",
+        override val verification: VerificationConfig = VerificationConfig(VerificationType.SCREEN_CHANGE)
+    ) : ActionStep() {
+        override val ref: String? get() = null
+    }
+
+    data class CoordinateSwipe(
+        val startX: Int,
+        val startY: Int,
+        val endX: Int,
+        val endY: Int,
+        val durationMs: Long = 300L,
+        override val target: String = "coordinate swipe",
+        override val verification: VerificationConfig = VerificationConfig(VerificationType.SCREEN_CHANGE)
+    ) : ActionStep() {
+        override val ref: String? get() = null
+    }
+
+    data class Pinch(
+        val x: Int,
+        val y: Int,
+        val zoom: String,
+        val durationMs: Long = 500L,
+        override val target: String = "coordinate pinch",
+        override val verification: VerificationConfig = VerificationConfig(VerificationType.SCREEN_CHANGE)
+    ) : ActionStep() {
+        override val ref: String? get() = null
+    }
+
+    data class Rotate(
+        val x: Int,
+        val y: Int,
+        val degrees: Int,
+        val spreadPx: Int = 0,
+        val durationMs: Long = 500L,
+        override val target: String = "coordinate rotation",
+        override val verification: VerificationConfig = VerificationConfig(VerificationType.SCREEN_CHANGE)
+    ) : ActionStep() {
+        override val ref: String? get() = null
+    }
+
+    data class TwoFingerSwipe(
+        val startX: Int,
+        val startY: Int,
+        val endX: Int,
+        val endY: Int,
+        val durationMs: Long = 300L,
+        override val target: String = "coordinate two-finger swipe",
+        override val verification: VerificationConfig = VerificationConfig(VerificationType.SCREEN_CHANGE)
+    ) : ActionStep() {
+        override val ref: String? get() = null
+    }
+
     data class GlobalAction(
         val actionType: GlobalActionType,
         override val target: String,

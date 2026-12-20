@@ -167,6 +167,47 @@ fun WorkflowStep.toActionStep(
             verification.toConfig()
         )
         "double_tap" -> ActionStep.DoubleTap(ref, targetName, verification.toConfig())
+        "tap_at" -> ActionStep.TapAt(
+            params["x"]?.toIntOrNull() ?: 0,
+            params["y"]?.toIntOrNull() ?: 0,
+            verification = verification.toConfig()
+        )
+        "long_press_at" -> ActionStep.LongPressAt(
+            params["x"]?.toIntOrNull() ?: 0,
+            params["y"]?.toIntOrNull() ?: 0,
+            verification = verification.toConfig()
+        )
+        "swipe" -> ActionStep.CoordinateSwipe(
+            params["x"]?.toIntOrNull() ?: 0,
+            params["y"]?.toIntOrNull() ?: 0,
+            params["x2"]?.toIntOrNull() ?: 0,
+            params["y2"]?.toIntOrNull() ?: 0,
+            params["duration_ms"]?.toLongOrNull() ?: 300L,
+            verification = verification.toConfig()
+        )
+        "pinch" -> ActionStep.Pinch(
+            params["x"]?.toIntOrNull() ?: 0,
+            params["y"]?.toIntOrNull() ?: 0,
+            params["zoom"] ?: "in",
+            params["duration_ms"]?.toLongOrNull() ?: 500L,
+            verification = verification.toConfig()
+        )
+        "rotate" -> ActionStep.Rotate(
+            params["x"]?.toIntOrNull() ?: 0,
+            params["y"]?.toIntOrNull() ?: 0,
+            params["degrees"]?.toIntOrNull() ?: 90,
+            params["spread_px"]?.toIntOrNull() ?: 0,
+            params["duration_ms"]?.toLongOrNull() ?: 500L,
+            verification = verification.toConfig()
+        )
+        "two_finger_swipe" -> ActionStep.TwoFingerSwipe(
+            params["x"]?.toIntOrNull() ?: 0,
+            params["y"]?.toIntOrNull() ?: 0,
+            params["x2"]?.toIntOrNull() ?: 0,
+            params["y2"]?.toIntOrNull() ?: 0,
+            params["duration_ms"]?.toLongOrNull() ?: 300L,
+            verification = verification.toConfig()
+        )
         "back" -> ActionStep.GlobalAction(
             ActionStep.GlobalActionType.BACK,
             "back",

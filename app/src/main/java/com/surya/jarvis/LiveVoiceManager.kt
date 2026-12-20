@@ -768,8 +768,18 @@ class LiveVoiceManager(
             awaitingTaskConfirmation = false
         }
 
+        val structuredError = parseStructuredResult(outcome.second)
+        val requiresObservation = !outcome.first && (
+            structuredError?.optBoolean("requires_new_snapshot", false) == true ||
+                structuredError?.optString("status")?.let {
+                    it in setOf("stale_reference", "snapshot_required", "stale_visual_token")
+                } == true
+            )
         if (outcome.first) {
             taskState = TaskState.VERIFYING
+        } else if (requiresObservation) {
+            taskState = TaskState.OBSERVING
+            status("TASK REQUIRES FRESH SCREEN INSPECTION")
         } else {
             taskState = TaskState.FAILED
             status("TASK STEP FAILED")
@@ -781,21 +791,45 @@ class LiveVoiceManager(
         outcome: Pair<Boolean, String>,
         state: TaskState,
         verified: Boolean = false
-    ): ToolResult = if (outcome.first) {
-        ToolResult("success", outcome.second, verified = verified, taskState = state)
-    } else {
+    ): ToolResult {
+        val payload = parseStructuredResult(outcome.second)
+        if (outcome.first) {
+            return ToolResult(
+                status = "success",
+                message = payload?.optString("message")?.takeIf { it.isNotBlank() } ?: outcome.second,
+                verified = verified && (payload?.optBoolean("verified", true) ?: true),
+                retryable = false,
+                taskState = state,
+                data = payload
+            )
+        }
+
         val lower = outcome.second.lowercase(Locale.ROOT)
+        val structuredStatus = payload?.optString("status").orEmpty()
         val status = when {
+            structuredStatus.isNotBlank() -> structuredStatus
             "permission" in lower || "accessibility" in lower -> "permission_required"
-            "stale" in lower -> "stale_ref"
+            "stale" in lower -> "stale_reference"
             "ambiguous" in lower -> "ambiguous_target"
             "disabled" in lower -> "disabled_target"
             "not found" in lower -> "not_found"
             else -> "failed"
         }
-        val retryable = lower.contains("timeout") || lower.contains("temporarily") || lower.contains("try again")
-        ToolResult(status, outcome.second, retryable = retryable, taskState = state)
+        val retryable = payload?.optBoolean("retryable")
+            ?: (lower.contains("timeout") || lower.contains("temporarily") || lower.contains("try again"))
+        return ToolResult(
+            status = status,
+            message = payload?.optString("message")?.takeIf { it.isNotBlank() } ?: outcome.second,
+            retryable = retryable,
+            taskState = state,
+            data = payload
+        )
     }
+
+    private fun parseStructuredResult(value: String): JSONObject? =
+        runCatching {
+            JSONObject(value).takeIf { it.has("success") || it.has("status") }
+        }.getOrNull()
 
     private fun isTaskAction(name: String): Boolean =
         name == "launch_app" || name == "open_uri" || name == "open_settings_page" || name == "set_flashlight" || name == "capture_camera_image" || name == "control_visible_screen" || name == "visual_tap" ||

@@ -263,26 +263,49 @@ class JarvisAccessibilityService : AccessibilityService() {
 
         val expectedSnapshot = currentSnapshotId
         if (expectedSnapshot.isNullOrBlank() || snapshotId.isBlank()) {
-            return false to "No current screen snapshot. Call inspect_visible_screen before this action."
+            return false to controlError(
+                "snapshot_required",
+                "No current screen snapshot. Inspect the visible screen before this action."
+            )
         }
         if (snapshotId != expectedSnapshot) {
-            return false to "The screen changed and this snapshot is stale. Call inspect_visible_screen again and use a new ref."
+            return false to controlError(
+                "stale_reference",
+                "The screen changed. Inspect the visible screen again and use a new snapshot and ref."
+            )
         }
 
         if (action in coordinateActions) {
-            if (ref.isNotBlank()) return false to "Coordinate actions do not use an element ref."
+            if (ref.isNotBlank()) return false to controlError(
+                "invalid_request",
+                "Coordinate actions do not use an element ref.",
+                retryable = false,
+                requiresNewSnapshot = false
+            )
             return executeCoordinateAction(action, x, y, x2, y2, degrees, durationMs, spreadPx, zoom, direction)
         }
         if (ref.isBlank()) {
-            return false to "A snapshot ref is required. Call inspect_visible_screen and use the exact ref for one visible element."
+            return false to controlError(
+                "snapshot_required",
+                "A snapshot ref is required. Inspect the visible screen and use an exact ref."
+            )
         }
 
         val entry = refs[ref]
-            ?: return false to "That ref is not valid for the current snapshot. Call inspect_visible_screen again."
+            ?: return false to controlError(
+                "stale_reference",
+                "That ref is not valid for the current snapshot. Inspect the visible screen again."
+            )
         val node = resolveRef(entry)
-            ?: return false to "That ref is stale or ambiguous on the current screen. Call inspect_visible_screen again and use a new ref."
+            ?: return false to controlError(
+                "stale_reference",
+                "That ref is stale or ambiguous on the current screen. Inspect the visible screen again and choose a new ref."
+            )
         if (!node.isVisibleToUser && action != "scroll") {
-            return false to "That ref is no longer visible. Call inspect_visible_screen again."
+            return false to controlError(
+                "stale_reference",
+                "That ref is no longer visible. Inspect the visible screen again."
+            )
         }
         if (!node.isEnabled) return false to "The selected control is disabled."
         if (action in setOf("tap", "click", "press", "long_press", "swipe_left", "swipe_right", "swipe_up", "swipe_down", "drag", "double_tap", "pinch_in", "pinch_out")) {
@@ -371,6 +394,19 @@ class JarvisAccessibilityService : AccessibilityService() {
         return screenEdges().validateBounds(bounds.left, bounds.top, bounds.right, bounds.bottom)
     }
 
+    private fun controlError(
+        status: String,
+        message: String,
+        retryable: Boolean = true,
+        requiresNewSnapshot: Boolean = true
+    ): String = JSONObject()
+        .put("success", false)
+        .put("status", status)
+        .put("retryable", retryable)
+        .put("requires_new_snapshot", requiresNewSnapshot)
+        .put("message", message)
+        .toString()
+
     private fun dispatchPointGesture(x: Int, y: Int, duration: Long, description: String): Pair<Boolean, String> {
         val edges = screenEdges()
         val safe = ScreenGestureGuard.keepOff(ScreenGestureGuard.Stroke(x, y, x, y), edges)
@@ -449,17 +485,29 @@ class JarvisAccessibilityService : AccessibilityService() {
             return false to "Visual gestures are not supported on this Android version."
         }
         val expectedToken = visualToken
-            ?: return false to "No fresh visual grounding is available. Call inspect_visual_screen before visual_tap."
+            ?: return false to controlError(
+                "stale_visual_token",
+                "No fresh visual grounding is available. Call inspect_visual_screen before visual_tap."
+            )
         if (suppliedToken.isBlank() || suppliedToken != expectedToken) {
-            return false to "The visual grounding token is missing or stale. Capture a fresh visual screen before trying again."
+            return false to controlError(
+                "stale_visual_token",
+                "The visual grounding token is missing or stale. Capture a fresh visual screen before trying again."
+            )
         }
         if (System.currentTimeMillis() - visualTokenCreatedAt > 15_000L) {
             visualToken = null
             visualGestureAreas.clear()
-            return false to "The visual grounding expired. Capture a fresh visual screen before trying again."
+            return false to controlError(
+                "stale_visual_token",
+                "The visual grounding expired. Capture a fresh visual screen before trying again."
+            )
         }
         if (visualGestureConsumed) {
-            return false to "The visual grounding was already used. Inspect the visual screen again and verify the result before another visual gesture."
+            return false to controlError(
+                "stale_visual_token",
+                "The visual grounding was already used. Inspect the visual screen again before another visual gesture."
+            )
         }
 
         val normalized = cell.trim().uppercase(Locale.ROOT)

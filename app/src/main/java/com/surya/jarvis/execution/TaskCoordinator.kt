@@ -186,6 +186,12 @@ class TaskCoordinator(
         is ActionStep.Drag -> "drag"
         is ActionStep.DoubleTap -> "double_tap"
         is ActionStep.PinchZoom -> if (step.pinchIn) "pinch_in" else "pinch_out"
+        is ActionStep.TapAt -> "tap_at"
+        is ActionStep.LongPressAt -> "long_press_at"
+        is ActionStep.CoordinateSwipe -> "swipe"
+        is ActionStep.Pinch -> "pinch"
+        is ActionStep.Rotate -> "rotate"
+        is ActionStep.TwoFingerSwipe -> "two_finger_swipe"
         is ActionStep.GlobalAction -> step.actionType.name.lowercase()
         is ActionStep.IntentAction -> "intent"
         is ActionStep.Wait -> "wait"

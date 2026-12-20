@@ -38,6 +38,12 @@ class ActionExecutor(
                 is ActionStep.Drag -> executeDrag(step, screen)
                 is ActionStep.DoubleTap -> executeDoubleTap(step, screen)
                 is ActionStep.PinchZoom -> executePinchZoom(step, screen)
+                is ActionStep.TapAt -> executeCoordinate(step, screen, "tap_at")
+                is ActionStep.LongPressAt -> executeCoordinate(step, screen, "long_press_at")
+                is ActionStep.CoordinateSwipe -> executeCoordinate(step, screen, "swipe")
+                is ActionStep.Pinch -> executeCoordinate(step, screen, "pinch")
+                is ActionStep.Rotate -> executeCoordinate(step, screen, "rotate")
+                is ActionStep.TwoFingerSwipe -> executeCoordinate(step, screen, "two_finger_swipe")
                 is ActionStep.GlobalAction -> executeGlobalAction(step)
                 is ActionStep.IntentAction -> executeIntent(step)
                 is ActionStep.Wait -> executeWait(step)
@@ -118,11 +124,11 @@ class ActionExecutor(
             return ExecutionResult.failed(ErrorType.NOT_SCROLLABLE, "Element is not scrollable")
         }
 
-        val direction = when (step.direction.lowercase()) {
-            "up", "backward", "previous" -> "up"
-            "down", "forward", "next", "" -> "down"
-            else -> return ExecutionResult.failed(ErrorType.UNKNOWN, "Use scroll direction up or down")
-        }
+        val direction = ScrollDirection.normalize(step.direction)
+            ?: return ExecutionResult.failed(
+                ErrorType.UNKNOWN,
+                "Use scroll direction left, right, up, down, forward, backward, next, or previous"
+            )
 
         val result = JarvisAccessibilityService.control(
             snapshotId = screen.snapshotId,
@@ -269,6 +275,71 @@ class ActionExecutor(
             ExecutionResult.failed(ErrorType.GESTURE_REJECTED, result.second)
         }
     }
+
+    private fun executeCoordinate(
+        step: ActionStep,
+        screen: UnifiedScreen,
+        action: String
+    ): ExecutionResult {
+        val args = when (step) {
+            is ActionStep.TapAt -> CoordinateArgs(x = step.x, y = step.y)
+            is ActionStep.LongPressAt -> CoordinateArgs(x = step.x, y = step.y)
+            is ActionStep.CoordinateSwipe -> CoordinateArgs(
+                x = step.startX, y = step.startY, x2 = step.endX, y2 = step.endY,
+                durationMs = step.durationMs
+            )
+            is ActionStep.Pinch -> CoordinateArgs(
+                x = step.x, y = step.y, durationMs = step.durationMs, zoom = step.zoom
+            )
+            is ActionStep.Rotate -> CoordinateArgs(
+                x = step.x, y = step.y, degrees = step.degrees,
+                spreadPx = step.spreadPx, durationMs = step.durationMs
+            )
+            is ActionStep.TwoFingerSwipe -> CoordinateArgs(
+                x = step.startX, y = step.startY, x2 = step.endX, y2 = step.endY,
+                durationMs = step.durationMs
+            )
+            else -> return ExecutionResult.failed(ErrorType.UNKNOWN, "Unsupported coordinate action")
+        }
+
+        val result = JarvisAccessibilityService.control(
+            snapshotId = screen.snapshotId,
+            ref = "",
+            action = action,
+            target = "",
+            text = "",
+            direction = "",
+            confirmed = currentConfirmationToken.isNotBlank(),
+            confirmationToken = currentConfirmationToken,
+            visualCell = "",
+            visualToken = "",
+            x = args.x,
+            y = args.y,
+            x2 = args.x2,
+            y2 = args.y2,
+            degrees = args.degrees,
+            durationMs = args.durationMs,
+            spreadPx = args.spreadPx,
+            zoom = args.zoom
+        )
+
+        return if (result.first) {
+            ExecutionResult.success("Completed coordinate action: $action")
+        } else {
+            ExecutionResult.failed(ErrorType.GESTURE_REJECTED, result.second)
+        }
+    }
+
+    private data class CoordinateArgs(
+        val x: Int,
+        val y: Int,
+        val x2: Int = 0,
+        val y2: Int = 0,
+        val degrees: Int = 0,
+        val durationMs: Long = 300L,
+        val spreadPx: Int = 0,
+        val zoom: String = ""
+    )
 
     private fun executeGlobalAction(step: ActionStep.GlobalAction): ExecutionResult {
         val action = when (step.actionType) {
