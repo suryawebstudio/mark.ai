@@ -239,6 +239,16 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun openSetupItem(key: String) = runOnUiThread { openSetupItemInternal(key) }
+
+        @JavascriptInterface
+        fun runManualTest(action: String) {
+            executor.execute {
+                val result = runManualTestInternal(action)
+                runOnUiThread {
+                    runJs("showToast(${JSONObject.quote(result.second)})")
+                }
+            }
+        }
     }
 
     private fun requestVoiceStart() {
@@ -411,6 +421,97 @@ class MainActivity : AppCompatActivity() {
             else -> requestCorePermissionInternal(key)
         }
     }
+
+    private fun runManualTestInternal(action: String): Pair<Boolean, String> {
+        val normalized = action.trim().lowercase()
+        if (normalized == "inspect") {
+            val inspection = runCatching { JSONObject(JarvisAccessibilityService.inspectScreen()) }.getOrNull()
+            return if (inspection?.optBoolean("success", false) == true) {
+                true to "SCREEN INSPECTION PASSED"
+            } else {
+                false to "SCREEN INSPECTION FAILED — ENABLE MARK ACCESSIBILITY"
+            }
+        }
+        if (normalized == "screenshot") {
+            val capture = JarvisAccessibilityService.captureVisualScreen()
+            return if (capture.first && capture.second != null) {
+                // The image is intentionally discarded immediately; this test only reports capture capability.
+                true to "SCREENSHOT TEST PASSED — IMAGE DISCARDED"
+            } else {
+                false to "SCREENSHOT TEST FAILED — ACCESSIBILITY OR ANDROID 11+ REQUIRED"
+            }
+        }
+        if (normalized in setOf("back", "home", "recents")) {
+            val actionName = if (normalized == "recents") "overview" else normalized
+            val result = JarvisAccessibilityService.control(
+                snapshotId = "",
+                ref = "",
+                action = actionName,
+                target = "",
+                text = "",
+                direction = "",
+                confirmed = false,
+                visualCell = "",
+                visualToken = ""
+            )
+            return result.first to if (result.first) "${normalized.uppercase()} TEST PASSED" else "${normalized.uppercase()} TEST FAILED"
+        }
+
+        val inspection = runCatching { JSONObject(JarvisAccessibilityService.inspectScreen()) }.getOrNull()
+        val snapshotId = inspection?.optString("snapshot_id").orEmpty()
+        if (snapshotId.isBlank()) return false to "GESTURE TEST FAILED — INSPECT SCREEN FIRST"
+
+        val metrics = resources.displayMetrics
+        val centerX = metrics.widthPixels / 2
+        val centerY = metrics.heightPixels / 2
+        val horizontalOffset = (metrics.widthPixels * 0.28f).toInt().coerceAtLeast(120)
+        val verticalOffset = (metrics.heightPixels * 0.22f).toInt().coerceAtLeast(120)
+        val result = when (normalized) {
+            "tap_center" -> controlManualGesture(snapshotId, "tap_at", centerX, centerY)
+            "long_press_center" -> controlManualGesture(snapshotId, "long_press_at", centerX, centerY, durationMs = 800L)
+            "swipe_left" -> controlManualGesture(snapshotId, "swipe", centerX + horizontalOffset, centerY, centerX - horizontalOffset, centerY)
+            "swipe_right" -> controlManualGesture(snapshotId, "swipe", centerX - horizontalOffset, centerY, centerX + horizontalOffset, centerY)
+            "swipe_up" -> controlManualGesture(snapshotId, "swipe", centerX, centerY + verticalOffset, centerX, centerY - verticalOffset)
+            "swipe_down" -> controlManualGesture(snapshotId, "swipe", centerX, centerY - verticalOffset, centerX, centerY + verticalOffset)
+            "pinch_in" -> controlManualGesture(snapshotId, "pinch", centerX, centerY, zoom = "in")
+            "pinch_out" -> controlManualGesture(snapshotId, "pinch", centerX, centerY, zoom = "out")
+            "rotate" -> controlManualGesture(snapshotId, "rotate", centerX, centerY, degrees = 90, spreadPx = 180)
+            "two_finger_swipe" -> controlManualGesture(snapshotId, "two_finger_swipe", centerX, centerY - 120, centerX, centerY + 120)
+            else -> return false to "UNKNOWN MANUAL TEST"
+        }
+        return result.first to if (result.first) "${normalized.uppercase()} TEST PASSED" else "${normalized.uppercase()} TEST FAILED"
+    }
+
+    private fun controlManualGesture(
+        snapshotId: String,
+        action: String,
+        x: Int,
+        y: Int,
+        x2: Int = 0,
+        y2: Int = 0,
+        degrees: Int = 0,
+        durationMs: Long = 350L,
+        spreadPx: Int = 0,
+        zoom: String = ""
+    ): Pair<Boolean, String> = JarvisAccessibilityService.control(
+        snapshotId = snapshotId,
+        ref = "",
+        action = action,
+        target = "",
+        text = "",
+        direction = "",
+        confirmed = false,
+        visualCell = "",
+        visualToken = "",
+        x = x,
+        y = y,
+        x2 = x2,
+        y2 = y2,
+        degrees = degrees,
+        durationMs = durationMs,
+        spreadPx = spreadPx,
+        zoom = zoom
+    )
 
     private fun requestSingleCorePermission(key: String, permission: String) {
         if (isCorePermissionGranted(key)) {
