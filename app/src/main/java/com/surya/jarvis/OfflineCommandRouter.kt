@@ -109,7 +109,7 @@ class OfflineCommandRouter(private val context: Context) {
             "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS
             "accessibility" -> Settings.ACTION_ACCESSIBILITY_SETTINGS
             "battery" -> Settings.ACTION_BATTERY_SAVER_SETTINGS
-            "notifications" -> Settings.ACTION_NOTIFICATION_SETTINGS
+            "notifications" -> "android.settings.NOTIFICATION_SETTINGS"
             "app" -> Settings.ACTION_APPLICATION_DETAILS_SETTINGS
             else -> Settings.ACTION_SETTINGS
         }

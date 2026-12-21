@@ -23,7 +23,7 @@ class ActionExecutor(
     private val gestureDispatcher by lazy { GestureDispatcher(accessibilityService) }
 
     fun shutdown() {
-        if (gestureDispatcher.isInitialized()) gestureDispatcher.value.shutdown()
+        gestureDispatcher.shutdown()
     }
 
     fun execute(step: ActionStep, screen: UnifiedScreen, confirmationToken: String = ""): ExecutionResult {
@@ -401,7 +401,7 @@ class ActionExecutor(
         val path = Path().apply { moveTo(x, y) }
         val stroke = GestureDescription.StrokeDescription(path, 0L, 80L)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
-        return gestureDispatcher.value.dispatchBlocking(gesture, 2_000L).status == GestureDispatcher.Status.COMPLETED
+        return gestureDispatcher.dispatchBlocking(gesture, 2_000L).status == GestureDispatcher.Status.COMPLETED
     }
 
     private fun dispatchSwipeGesture(startX: Float, startY: Float, endX: Float, endY: Float, description: String): ExecutionResult {
@@ -493,7 +493,7 @@ class ActionExecutor(
         failureMessage: String
     ): ExecutionResult {
         val timeout = (durationMs + 2_000L).coerceIn(1L, 15_000L)
-        val result = gestureDispatcher.value.dispatchBlocking(gesture, timeout)
+        val result = gestureDispatcher.dispatchBlocking(gesture, timeout)
         return if (result.status == GestureDispatcher.Status.COMPLETED) {
             ExecutionResult.success(successMessage)
         } else {
