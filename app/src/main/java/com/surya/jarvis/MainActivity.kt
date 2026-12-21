@@ -10,6 +10,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
@@ -189,6 +190,7 @@ class MainActivity : AppCompatActivity() {
                 .put("defaultAssistant", isDefaultAssistant())
                 .put("corePermissions", corePermissionState())
                 .put("assistantPermissions", assistantPermissionState())
+                .put("batteryOptimizationExempt", isBatteryOptimizationExempt())
                 .toString()
         }
 
@@ -232,6 +234,9 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun openPermissionSettings(key: String) = runOnUiThread { openPermissionSettingsInternal(key) }
+
+        @JavascriptInterface
+        fun openSetupItem(key: String) = runOnUiThread { openSetupItemInternal(key) }
     }
 
     private fun requestVoiceStart() {
@@ -378,6 +383,30 @@ class MainActivity : AppCompatActivity() {
             else -> runCatching {
                 startActivity(intent)
             }.onFailure { runJs("showToast('OPEN MARK APP SETTINGS MANUALLY')") }
+        }
+    }
+
+    private fun isBatteryOptimizationExempt(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+            getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(packageName) == true
+
+    private fun openSetupItemInternal(key: String) {
+        when (key) {
+            "notificationAccess" -> requestAssistantPermissionInternal("notifications")
+            "batteryOptimization" -> {
+                val requestIntent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                    data = android.net.Uri.parse("package:$packageName")
+                }
+                val fallbackIntent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                runCatching {
+                    startActivity(requestIntent)
+                }.recoverCatching {
+                    startActivity(fallbackIntent)
+                }.onFailure {
+                    runJs("showToast('OPEN BATTERY OPTIMIZATION SETTINGS MANUALLY')")
+                }
+            }
+            else -> requestCorePermissionInternal(key)
         }
     }
 
