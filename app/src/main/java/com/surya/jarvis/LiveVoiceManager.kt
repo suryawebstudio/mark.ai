@@ -407,6 +407,7 @@ class LiveVoiceManager(
             .put(buildOpenSettingsTool())
             .put(buildSetFlashlightTool())
             .put(buildCaptureCameraImageTool())
+            .put(buildInspectCapabilitiesTool())
             .put(buildInspectScreenTool())
             .put(buildInspectVisualScreenTool())
             .put(buildVisualTapTool())
@@ -494,6 +495,15 @@ class LiveVoiceManager(
         put(
             "description",
             "Read the accessible tree, labels, states, and actions currently visible on the foreground screen. The response includes snapshot_id, complete, and refs for actionable elements. The tool envelope also reports status, verified, retryable, and task_state. Use this before interacting when the target is unclear."
+        )
+        put("parameters", JSONObject().put("type", "OBJECT").put("properties", JSONObject()))
+    }
+
+    private fun buildInspectCapabilitiesTool(): JSONObject = JSONObject().apply {
+        put("name", "inspect_capabilities")
+        put(
+            "description",
+            "Read MARK and Android runtime capabilities without changing settings or permissions. Reports Android/device facts, display information, accessibility, microphone, camera, notification access, full storage access, screenshot support, and default assistant status. Treat each capability status as a current observation, not a guarantee that a protected action is permitted."
         )
         put("parameters", JSONObject().put("type", "OBJECT").put("properties", JSONObject()))
     }
@@ -866,6 +876,7 @@ class LiveVoiceManager(
                 "open_settings_page" -> openSettingsPage(args.optString("page"))
                 "set_flashlight" -> setFlashlight(args.optBoolean("enabled", false))
                 "capture_camera_image" -> captureCameraImage()
+                "inspect_capabilities" -> true to CapabilityReporter.report(context).toString()
                 "inspect_visual_screen" -> captureVisualScreen()
                 "visual_tap" -> performVisualTap(args.optString("cell"), args.optString("token"), args.optBoolean("confirmed", false), confirmationToken)
                 "list_files" -> fileManager.listFiles()
