@@ -8,6 +8,8 @@ plugins {
 
 val keystorePropsFile = rootProject.file("release.properties")
 val keystoreProps = Properties()
+val markVersionCode = 4
+val markVersionName = "1.0.4"
 
 if (keystorePropsFile.exists()) {
     keystoreProps.load(FileInputStream(keystorePropsFile))
@@ -57,8 +59,8 @@ android {
         applicationId = "com.surya.jarvis"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = markVersionCode
+        versionName = markVersionName
 
         vectorDrawables {
             useSupportLibrary = true
@@ -139,6 +141,16 @@ android {
             force("androidx.core:core-ktx:1.8.0")
             force("androidx.lifecycle:lifecycle-runtime-ktx:2.3.1")
             force("androidx.collection:collection-ktx:1.4.2")
+        }
+    }
+}
+
+androidComponents {
+    onVariants { variant ->
+        variant.outputs.forEach { output ->
+            output.outputFileName.set(
+                "mark-ai-$markVersionName-${variant.buildType}.apk",
+            )
         }
     }
 }

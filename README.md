@@ -59,7 +59,7 @@ This repository is public. After cloning, open/sync the Gradle project and build
 bash ./gradlew assembleDebug
 ```
 
-The APK is generated at `app/build/outputs/apk/debug/app-debug.apk`.
+The v1.0.4 debug APK is generated at `app/build/outputs/apk/debug/mark-ai-1.0.4-debug.apk`.
 
 ## Notes
 
