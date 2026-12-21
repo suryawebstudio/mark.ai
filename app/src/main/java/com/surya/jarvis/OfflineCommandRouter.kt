@@ -27,7 +27,7 @@ class OfflineCommandRouter(private val context: Context) {
 
         return when {
             normalized in setOf("help", "what can you do", "what can you do offline") -> Result(
-                "Offline mode can handle help, time, date, status, flashlight, Wi-Fi, Bluetooth, Android Settings, Accessibility, and opening installed apps. I will use Gemini for other requests."
+                "Offline mode can handle back, home, recents, notifications, Quick Settings, time, date, status, flashlight, Wi-Fi, Bluetooth, Android Settings, Accessibility, battery settings, and opening installed apps. I will use Gemini for other requests."
             )
             normalized.contains("what time") || normalized == "time" || normalized.contains("current time") -> Result(
                 "It is ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date())}."
@@ -41,6 +41,14 @@ class OfflineCommandRouter(private val context: Context) {
             normalized in setOf("status", "system status", "are you online") -> Result(
                 "Offline command mode is ready. Gemini remains available for advanced requests."
             )
+            normalized in setOf("back", "go back", "press back") -> globalActionResult("back", "Going back.")
+            normalized in setOf("home", "go home", "home screen", "press home") -> globalActionResult("home", "Going to the Home screen.")
+            normalized in setOf("recents", "recent apps", "open recents", "show recents", "overview") ->
+                globalActionResult("overview", "Opening recent apps.")
+            normalized in setOf("notifications", "open notifications", "show notifications", "notification shade") ->
+                globalActionResult("notifications", "Opening notifications.")
+            normalized in setOf("quick settings", "open quick settings", "show quick settings", "quick panel") ->
+                globalActionResult("quick_settings", "Opening Quick Settings.")
             normalized.matches(Regex("(turn|switch|toggle) (the )?(flashlight|torch) (on|off)")) -> {
                 val enabled = normalized.endsWith(" on")
                 Result(flashlightReply(enabled)) { setFlashlight(enabled) }
@@ -53,6 +61,12 @@ class OfflineCommandRouter(private val context: Context) {
                 Result("Opening Android Settings.") { openSettingsPage("general") }
             normalized.matches(Regex("(open|show|go to) accessibility( settings)?")) ->
                 Result("Opening Accessibility settings.") { openSettingsPage("accessibility") }
+            normalized.matches(Regex("(open|show|go to) (battery|battery optimization)( settings)?")) ->
+                Result("Opening battery settings.") { openSettingsPage("battery") }
+            normalized.matches(Regex("(open|show|go to) notification( settings| access)?")) ->
+                Result("Opening notification settings.") { openSettingsPage("notifications") }
+            normalized.matches(Regex("(open|show|go to) app settings")) ->
+                Result("Opening MARK app settings.") { openSettingsPage("app") }
             normalized.startsWith("open app ") || normalized.startsWith("launch app ") -> {
                 val name = message.substringAfter(' ', "").substringAfter(' ', "").trim()
                 openAppResult(name)
@@ -94,10 +108,34 @@ class OfflineCommandRouter(private val context: Context) {
             "wifi" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Settings.Panel.ACTION_WIFI else Settings.ACTION_WIFI_SETTINGS
             "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS
             "accessibility" -> Settings.ACTION_ACCESSIBILITY_SETTINGS
+            "battery" -> Settings.ACTION_BATTERY_SAVER_SETTINGS
+            "notifications" -> Settings.ACTION_NOTIFICATION_SETTINGS
+            "app" -> Settings.ACTION_APPLICATION_DETAILS_SETTINGS
             else -> Settings.ACTION_SETTINGS
         }
-        context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        val intent = Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (page == "app") intent.data = android.net.Uri.parse("package:${context.packageName}")
+        context.startActivity(intent)
     }
+
+    private fun globalActionResult(action: String, reply: String): Result =
+        if (!JarvisAccessibilityService.isEnabled()) {
+            Result("$reply Enable MARK Accessibility first; Android protects this navigation action.")
+        } else {
+            Result(reply) {
+                JarvisAccessibilityService.control(
+                    snapshotId = "",
+                    ref = "",
+                    action = action,
+                    target = "",
+                    text = "",
+                    direction = "",
+                    confirmed = false,
+                    visualCell = "",
+                    visualToken = ""
+                )
+            }
+        }
 
     private fun openAppResult(name: String): Result {
         val target = normalize(name)

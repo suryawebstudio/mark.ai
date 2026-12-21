@@ -598,6 +598,14 @@ class MainActivity : AppCompatActivity() {
             runJs("jarvisSpeak(${JSONObject.quote(memoryCommand)})")
             return
         }
+        val offlineNormalized = cleanMessage.lowercase(java.util.Locale.ROOT).replace(Regex("\\s+"), " ")
+        if (offlineNormalized in setOf("stop", "stop listening", "cancel", "cancel task", "abort")) {
+            runOnUiThread {
+                stopVoice()
+                runJs("jarvisSpeak('MARK STOPPED');setMode('idle')")
+            }
+            return
+        }
         val offlineCommand = offlineCommandRouter.route(cleanMessage)
         if (offlineCommand != null) {
             runOnUiThread {
