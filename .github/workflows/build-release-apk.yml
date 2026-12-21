@@ -12,6 +12,11 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      MARK_RELEASE_KEYSTORE_BASE64: ${{ secrets.MARK_RELEASE_KEYSTORE_BASE64 }}
+      MARK_RELEASE_STORE_PASSWORD: ${{ secrets.MARK_RELEASE_STORE_PASSWORD }}
+      MARK_RELEASE_KEY_ALIAS: ${{ secrets.MARK_RELEASE_KEY_ALIAS }}
+      MARK_RELEASE_KEY_PASSWORD: ${{ secrets.MARK_RELEASE_KEY_PASSWORD }}
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -26,6 +31,52 @@ jobs:
         uses: android-actions/setup-android@v3
         with:
           packages: "platforms;android-34 build-tools;34.0.0 platform-tools"
+
+      - name: Require release signing configuration for tags
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in \
+            MARK_RELEASE_KEYSTORE_BASE64 \
+            MARK_RELEASE_STORE_PASSWORD \
+            MARK_RELEASE_KEY_ALIAS \
+            MARK_RELEASE_KEY_PASSWORD; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "Missing required GitHub secret for signed release: ${name}" >&2
+              exit 1
+            fi
+          done
+
+      - name: Configure release signing
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s' "$MARK_RELEASE_KEYSTORE_BASE64" | base64 --decode > release.keystore
+          cat > release.properties <<EOF
+          storeFile=release.keystore
+          storePassword=$MARK_RELEASE_STORE_PASSWORD
+          keyAlias=$MARK_RELEASE_KEY_ALIAS
+          keyPassword=$MARK_RELEASE_KEY_PASSWORD
+          EOF
+
+      - name: Build signed release APK
+        if: startsWith(github.ref, 'refs/tags/')
+        run: ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Verify signed release APK metadata and signature
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk="app/build/outputs/apk/release/mark-ai-1.0.4-release.apk"
+          test -s "$apk"
+          apksigner verify --verbose "$apk"
+          aapt dump badging "$apk" | tee /tmp/mark-badging.txt
+          grep -F "package: name='com.surya.jarvis'" /tmp/mark-badging.txt
+          grep -F "versionCode='4' versionName='1.0.4'" /tmp/mark-badging.txt
+          sha256sum "$apk" | tee "$apk.sha256"
 
       - name: Build debug APK
         run: ./gradlew assembleDebug --no-daemon --stacktrace
@@ -42,12 +93,24 @@ jobs:
           path: app/build/outputs/apk/debug/mark-ai-1.0.4-debug.apk
           if-no-files-found: error
 
+      - name: Upload signed release APK and checksum
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: actions/upload-artifact@v4
+        with:
+          name: mark-release-apk
+          path: |
+            app/build/outputs/apk/release/mark-ai-1.0.4-release.apk
+            app/build/outputs/apk/release/mark-ai-1.0.4-release.apk.sha256
+          if-no-files-found: error
+
       - name: Create GitHub release and attach APK
         if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" \
+            app/build/outputs/apk/release/mark-ai-1.0.4-release.apk \
+            app/build/outputs/apk/release/mark-ai-1.0.4-release.apk.sha256 \
             app/build/outputs/apk/debug/mark-ai-1.0.4-debug.apk \
             --repo "$GITHUB_REPOSITORY" \
             --title "MARK $GITHUB_REF_NAME" \
