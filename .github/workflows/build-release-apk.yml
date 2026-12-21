@@ -2,6 +2,7 @@ name: Build and publish MARK APK
 
 on:
   workflow_dispatch:
+  pull_request:
   push:
     tags:
       - "v*"
@@ -31,6 +32,12 @@ jobs:
         uses: android-actions/setup-android@v3
         with:
           packages: "platforms;android-34 build-tools;34.0.0 platform-tools"
+
+      - name: Check repository diff
+        run: git diff --check
+
+      - name: Run unit tests and Android lint
+        run: ./gradlew testDebugUnitTest lintDebug --no-daemon --stacktrace
 
       - name: Require release signing configuration for tags
         if: startsWith(github.ref, 'refs/tags/')
