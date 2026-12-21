@@ -191,6 +191,8 @@ class MainActivity : AppCompatActivity() {
                 .put("corePermissions", corePermissionState())
                 .put("assistantPermissions", assistantPermissionState())
                 .put("batteryOptimizationExempt", isBatteryOptimizationExempt())
+                .put("liveStatus", if (voiceMode) "Live voice active" else "Idle")
+                .put("screenshotAvailable", Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
                 .toString()
         }
 
